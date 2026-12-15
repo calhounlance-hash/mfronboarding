@@ -1,0 +1,474 @@
+<script>
+(function () {
+  'use strict';
+
+  /* ---------------------------------------------------------------- helpers */
+  var state = { view: 'dashboard', boot: null, property: null, my: null, filters: { show: 'open', q: '', who: '*' }, closed: {} };
+  var $app = document.getElementById('app');
+
+  function api(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) {
+        reject(new Error((e && e.message) || String(e)));
+      });
+      runner[fn].apply(runner, args);
+    });
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fmtDate(iso, withYear) {
+    if (!iso) return '';
+    var p = iso.split('-');
+    var s = MONTHS[Number(p[1]) - 1] + ' ' + Number(p[2]);
+    return withYear ? s + ', ' + p[0] : s;
+  }
+  function daysBetween(a, b) {
+    var pa = a.split('-'), pb = b.split('-');
+    return Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000);
+  }
+  function countdown(goLive, today) {
+    if (!goLive) return 'not set';
+    var d = daysBetween(today, goLive);
+    if (d === 0) return 'today';
+    return d > 0 ? 'in ' + d + ' day' + (d === 1 ? '' : 's') : -d + ' day' + (d === -1 ? '' : 's') + ' ago';
+  }
+  function today() { return (state.boot && state.boot.today) || new Date().toISOString().slice(0, 10); }
+
+  var toastTimer;
+  function toast(msg, isErr) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (isErr ? ' err' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = 'toast'; }, isErr ? 6000 : 2200);
+  }
+  function fail(e) { toast(e.message || String(e), true); }
+
+  function options(list, selected, blankLabel) {
+    var html = '<option value="">' + esc(blankLabel) + '</option>';
+    list.forEach(function (v) { html += '<option' + (v === selected ? ' selected' : '') + '>' + esc(v) + '</option>'; });
+    if (selected && list.indexOf(selected) < 0) html += '<option selected>' + esc(selected) + '</option>';
+    return html;
+  }
+
+  function myName() {
+    var saved = localStorage.getItem('pt.me');
+    if (saved !== null) return saved;
+    return (state.boot && state.boot.me && state.boot.me.name) || '';
+  }
+
+  /* --------------------------------------------------------------- routing */
+  function go(view, arg, fromHistory) {
+    state.view = view;
+    document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-nav') === view); });
+    window.scrollTo(0, 0);
+    if (!fromHistory && google.script.history) google.script.history.push({ view: view, arg: arg || '' }, null, view + (arg ? '-' + arg : ''));
+    if (view === 'dashboard') return loadDashboard();
+    if (view === 'my') return loadMy(arg != null ? arg : myName());
+    if (view === 'property') return loadProperty(arg);
+    if (view === 'new') return renderNew();
+  }
+
+  document.addEventListener('click', function (e) {
+    var nav = e.target.closest('[data-nav]');
+    if (nav) { e.preventDefault(); go(nav.getAttribute('data-nav')); return; }
+    var prop = e.target.closest('[data-prop]');
+    var ctl = e.target.closest('input,select,textarea,button');
+    if (prop && (!ctl || ctl === prop)) { go('property', prop.getAttribute('data-prop')); }
+  });
+
+  /* ------------------------------------------------------------- dashboard */
+  function loadDashboard() {
+    $app.innerHTML = '<div class="loading">Loading properties…</div>';
+    return api('getDashboard').then(function (d) {
+      state.boot = d;
+      document.getElementById('sheet-link').href = d.spreadsheetUrl;
+      if (state.view === 'dashboard') renderDashboard();
+    }).catch(function (e) { $app.innerHTML = '<div class="empty">Could not load: ' + esc(e.message) + '</div>'; });
+  }
+
+  function renderDashboard() {
+    var d = state.boot, t = d.today;
+    var tot = { open: 0, overdue: 0, waiting: 0 };
+    d.properties.forEach(function (p) { tot.open += p.summary.open; tot.overdue += p.summary.overdue; tot.waiting += p.summary.waiting; });
+    var props = d.properties.slice().sort(function (a, b) { return (a.details.goLive || '9') < (b.details.goLive || '9') ? -1 : 1; });
+
+    var rows = props.map(function (p) {
+      var s = p.summary;
+      return '<tr class="click" data-prop="' + p.sheetId + '">' +
+        '<td><div class="pname">' + esc(p.name) + '</div><div class="small">' + esc(p.details.owner) + '</div></td>' +
+        '<td class="hide-m">' + esc(p.details.transition) + '<div class="small">' + esc(p.details.type) + '</div></td>' +
+        '<td class="nowrap">' + esc(fmtDate(p.details.goLive, true)) + '<div class="small">' + esc(countdown(p.details.goLive, t)) + '</div></td>' +
+        '<td><div class="bar"><span style="width:' + s.pct + '%"></span></div><div class="small">' + s.done + ' of ' + s.total + ' done (' + s.pct + '%)</div></td>' +
+        '<td class="num">' + (s.overdue ? '<span class="pill red">' + s.overdue + '</span>' : '<span class="pill green">0</span>') + '</td>' +
+        '<td class="num hide-m">' + (s.waiting ? '<span class="pill amber">' + s.waiting + '</span>' : '0') + '</td>' +
+        '<td class="hide-m">' + (s.next ? esc(s.next.task) + '<div class="small">due ' + esc(fmtDate(s.next.due)) + '</div>' : '<span class="small">Nothing open</span>') + '</td>' +
+        '</tr>';
+    }).join('');
+
+    var work = d.workload.filter(function (w) { return w.open || w.who; }).map(function (w) {
+      return '<button class="person" data-who="' + esc(w.who) + '"><span class="pn">' + (w.who ? esc(w.who) : 'Not assigned yet') + '</span>' +
+        '<span class="po">' + w.open + ' open</span>' + (w.overdue ? '<span class="pill red">' + w.overdue + ' overdue</span>' : '<span class="pill green">none overdue</span>') + '</button>';
+    }).join('');
+
+    $app.innerHTML =
+      '<h1>Dashboard</h1><p class="sub">Every property in transition. Click one to open its checklist.</p>' +
+      '<div class="kpis">' +
+        kpi(d.properties.length, 'Properties') + kpi(tot.open, 'Open tasks') +
+        kpi(tot.overdue, 'Overdue', tot.overdue ? 'bad' : '') + kpi(tot.waiting, 'Blocked or waiting on owner', tot.waiting ? 'warn' : '') +
+      '</div>' +
+      '<h2>Properties</h2><div class="card"><div class="scroll"><table><thead><tr><th>Property</th><th class="hide-m">Transition</th><th>Go-Live</th><th>Progress</th><th class="num">Overdue</th><th class="num hide-m">Waiting</th><th class="hide-m">Most urgent open task</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="7" class="empty">No property tabs yet. Use “+ Add property”.</td></tr>') + '</tbody></table></div></div>' +
+      '<h2>Team workload</h2><p class="sub" style="margin-top:-6px">Open tasks per person across all properties. Click a name to see their list.</p><div class="people">' + work + '</div>';
+
+    $app.querySelectorAll('[data-who]').forEach(function (b) {
+      b.addEventListener('click', function () { localStorage.setItem('pt.me', b.getAttribute('data-who')); go('my', b.getAttribute('data-who')); });
+    });
+  }
+  function kpi(n, label, cls) { return '<div class="kpi ' + (cls || '') + '"><div class="n">' + n + '</div><div class="l">' + esc(label) + '</div></div>'; }
+
+  function ensureBoot() { return state.boot ? Promise.resolve(state.boot) : api('getDashboard').then(function (d) { state.boot = d; document.getElementById('sheet-link').href = d.spreadsheetUrl; return d; }); }
+
+  /* ------------------------------------------------------------- task rows */
+  function taskRow(t, opts) {
+    var over = !t.done && t.status !== 'N/A' && t.due && t.due < today();
+    var cls = 'task' + (t.done ? ' done' : '') + (t.status === 'N/A' ? ' na' : '') + (opts.withProp ? ' withprop' : '');
+    var meta = [];
+    if (opts.withProp) meta.push('<button class="linkbtn" data-prop="' + t.sheetId + '">' + esc(t.property) + '</button> · ' + esc(t.phase));
+    if (t.team && !t.who) meta.push('usually ' + esc(t.team));
+    if (t.status === 'Blocked') meta.push('<span class="pill red">Blocked</span>');
+    if (t.status === 'Waiting on Owner') meta.push('<span class="pill amber">Waiting on owner</span>');
+    return '<div class="' + cls + '" data-row="' + t.row + '" data-sheet="' + (t.sheetId || state.property.sheetId) + '">' +
+      '<input type="checkbox" class="done-box" aria-label="Done"' + (t.done ? ' checked' : '') + '>' +
+      '<div class="name"><div class="tt">' + esc(t.task) + '</div>' +
+        (meta.length ? '<div class="meta">' + meta.join(' · ') + '</div>' : '') +
+        (t.notes ? '<div class="notes-view" title="Click to edit">' + esc(t.notes) + '</div>' : '<button class="linkbtn notes-add">+ note</button>') +
+      '</div>' +
+      '<div class="due' + (over ? ' over' : '') + '">' + (t.due ? esc(fmtDate(t.due)) + (over ? ' · overdue' : '') : '<span class="small">no date</span>') + '</div>' +
+      '<div class="who"><select class="who-sel" aria-label="Who">' + options(state.boot.team, t.who, 'Who?') + '</select></div>' +
+      '<div class="status"><select class="status-sel" aria-label="Status">' + options(state.boot.statuses, t.status, t.done ? 'Done' : 'Not started') + '</select></div>' +
+      '</div>';
+  }
+
+  function findTask(sheetId, row) {
+    var list = state.view === 'my' ? state.my.tasks : state.property.tasks;
+    return list.filter(function (t) { return t.row === row && String(t.sheetId || state.property.sheetId) === String(sheetId); })[0];
+  }
+
+  function saveTask(el, changes) {
+    var row = Number(el.getAttribute('data-row')), sheetId = el.getAttribute('data-sheet');
+    var t = findTask(sheetId, row);
+    if (!t) return;
+    var before = JSON.parse(JSON.stringify(t));
+    Object.keys(changes).forEach(function (k) { t[k] = changes[k]; });
+    el.classList.add('saving');
+    return api('updateTask', Number(sheetId), row, t.task, changes).then(function (fresh) {
+      if (fresh) Object.keys(fresh).forEach(function (k) { if (k !== 'sheetId' && k !== 'property') t[k] = fresh[k]; });
+      el.classList.remove('saving');
+      state.boot = null; // dashboard counts are stale now
+      toast('Saved');
+      rerenderTask(el, t);
+    }).catch(function (e) {
+      Object.keys(before).forEach(function (k) { t[k] = before[k]; });
+      el.classList.remove('saving');
+      rerenderTask(el, t);
+      fail(e);
+    });
+  }
+
+  function rerenderTask(el, t) {
+    var wrap = document.createElement('div');
+    ensureBoot().then(function () {
+      wrap.innerHTML = taskRow(t, { withProp: state.view === 'my' });
+      var fresh = wrap.firstChild;
+      if (el.parentNode) el.parentNode.replaceChild(fresh, el);
+      if (state.view === 'property') updatePhaseCounts();
+    });
+  }
+
+  $app.addEventListener('change', function (e) {
+    var el = e.target.closest('.task');
+    if (!el) return;
+    if (e.target.classList.contains('done-box')) saveTask(el, { done: e.target.checked });
+    else if (e.target.classList.contains('who-sel')) saveTask(el, { who: e.target.value });
+    else if (e.target.classList.contains('status-sel')) saveTask(el, { status: e.target.value });
+  });
+
+  $app.addEventListener('click', function (e) {
+    var trigger = e.target.closest('.notes-view, .notes-add');
+    if (!trigger) return;
+    var el = trigger.closest('.task');
+    var t = findTask(el.getAttribute('data-sheet'), Number(el.getAttribute('data-row')));
+    var ta = document.createElement('textarea');
+    ta.rows = 3; ta.value = t.notes; ta.placeholder = 'Add a note. Saves when you click away.';
+    trigger.replaceWith(ta);
+    ta.focus();
+    ta.addEventListener('keydown', function (k) { if (k.key === 'Escape') { ta.value = t.notes; ta.blur(); } });
+    ta.addEventListener('blur', function () {
+      if (ta.value === t.notes) { rerenderTask(el, t); return; }
+      saveTask(el, { notes: ta.value });
+    });
+  });
+
+  /* -------------------------------------------------------------- my tasks */
+  function loadMy(who) {
+    $app.innerHTML = '<div class="loading">Loading tasks…</div>';
+    return Promise.all([ensureBoot(), api('getMyTasks', who)]).then(function (r) {
+      state.my = r[1];
+      if (state.view === 'my') renderMy();
+    }).catch(fail);
+  }
+
+  function renderMy() {
+    var m = state.my, t = m.today, f = state.filters.myRange || 'all';
+    var soon = addDays(t, 7);
+    var list = m.tasks.filter(function (x) {
+      if (f === 'overdue') return x.due && x.due < t;
+      if (f === 'week') return x.due && x.due <= soon;
+      return true;
+    });
+    var people = state.boot.team.map(function (p) { return '<option' + (p === m.who ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') +
+      '<option value=""' + (m.who === '' ? ' selected' : '') + '>Not assigned yet</option>';
+    var over = m.tasks.filter(function (x) { return x.due && x.due < t; }).length;
+    $app.innerHTML =
+      '<h1>My Tasks</h1><p class="sub">Open tasks across every property, soonest first.</p>' +
+      '<div class="toolbar"><label>Show tasks for <select id="who-pick">' + people + '</select></label>' +
+      '<div class="seg" id="range">' + seg('all', 'All open (' + m.tasks.length + ')', f) + seg('overdue', 'Overdue (' + over + ')', f) + seg('week', 'Due in 7 days', f) + '</div></div>' +
+      '<div class="card">' + (list.length ? list.map(function (x) { return taskRow(x, { withProp: true }); }).join('') : '<div class="empty">Nothing here. Nice.</div>') + '</div>';
+    document.getElementById('who-pick').addEventListener('change', function (e) {
+      localStorage.setItem('pt.me', e.target.value);
+      loadMy(e.target.value);
+    });
+    document.getElementById('range').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      state.filters.myRange = b.getAttribute('data-v'); renderMy();
+    });
+  }
+  function seg(v, label, cur) { return '<button data-v="' + v + '" class="' + (v === cur ? 'on' : '') + '">' + esc(label) + '</button>'; }
+  function addDays(iso, n) { var p = iso.split('-'); return new Date(Date.UTC(p[0], p[1] - 1, Number(p[2]) + n)).toISOString().slice(0, 10); }
+
+  /* -------------------------------------------------------------- property */
+  function loadProperty(sheetId) {
+    $app.innerHTML = '<div class="loading">Loading checklist…</div>';
+    state.filters = { show: 'open', q: '', who: '*' };
+    return Promise.all([ensureBoot(), api('getProperty', Number(sheetId))]).then(function (r) {
+      state.property = r[1];
+      if (state.view === 'property') { renderProperty(); loadExtras(sheetId); }
+    }).catch(function (e) { $app.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+  }
+
+  function renderProperty(editing) {
+    var p = state.property, d = p.details, s = p.summary;
+    var detailsHtml = editing ? editDetails(d) :
+      '<div class="details">' +
+        dv('Address', d.address) + dv('Owner', d.owner) + dv('Owner contact', d.ownerContact) +
+        dv('Go-Live (Day 0)', d.goLive ? fmtDate(d.goLive, true) + ' (' + countdown(d.goLive, today()) + ')' : 'not set') +
+        dv('Transition', d.transition) + dv('Type', d.type) + dv('HRG lead', d.lead) + dv('Units', d.units) +
+        '<div class="wide"><div class="k">Key notes</div><div class="v">' + esc(d.notes || '—') + '</div></div>' +
+      '</div>';
+    $app.innerHTML =
+      '<p class="small"><button class="linkbtn" data-nav="dashboard">← Dashboard</button></p>' +
+      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h1 style="flex:1">' + esc(p.name) + '</h1>' +
+        (editing ? '' : '<button class="btn" id="edit-details">Edit details</button>') + '</div>' +
+      '<div class="kpis">' + kpi(s.pct + '%', s.done + ' of ' + s.total + ' done') + kpi(s.open, 'Open') +
+        kpi(s.overdue, 'Overdue', s.overdue ? 'bad' : '') + kpi(s.waiting, 'Blocked or waiting', s.waiting ? 'warn' : '') + '</div>' +
+      '<div class="card">' + detailsHtml + '</div>' +
+      '<div id="addons"></div>' +
+      '<div class="toolbar">' +
+        '<input type="search" id="q" placeholder="Search tasks and notes" value="' + esc(state.filters.q) + '">' +
+        '<div class="seg" id="show">' + seg('open', 'Open', state.filters.show) + seg('overdue', 'Overdue', state.filters.show) + seg('waiting', 'Blocked / waiting', state.filters.show) + seg('all', 'All', state.filters.show) + '</div>' +
+        '<select id="whof"><option value="*">Anyone</option>' + state.boot.team.map(function (x) { return '<option' + (x === state.filters.who ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') +
+          '<option value=""' + (state.filters.who === '' ? ' selected' : '') + '>Not assigned</option></select>' +
+        '<button class="btn" id="toggle-all">Collapse all</button>' +
+      '</div>' +
+      '<div id="phases"></div>';
+    renderPhases();
+
+    var eb = document.getElementById('edit-details');
+    if (eb) eb.addEventListener('click', function () { renderProperty(true); });
+    if (editing) {
+      document.getElementById('cancel-details').addEventListener('click', function () { renderProperty(false); });
+      document.getElementById('save-details').addEventListener('click', saveDetails);
+    }
+    document.getElementById('q').addEventListener('input', function (e) { state.filters.q = e.target.value; renderPhases(); });
+    document.getElementById('show').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      state.filters.show = b.getAttribute('data-v');
+      document.querySelectorAll('#show button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      renderPhases();
+    });
+    document.getElementById('whof').addEventListener('change', function (e) { state.filters.who = e.target.value; renderPhases(); });
+    document.getElementById('toggle-all').addEventListener('click', function (e) {
+      var anyOpen = p.phases.some(function (ph) { return !state.closed[p.sheetId + ph]; });
+      p.phases.forEach(function (ph) { state.closed[p.sheetId + ph] = anyOpen; });
+      e.target.textContent = anyOpen ? 'Expand all' : 'Collapse all';
+      renderPhases();
+    });
+    if (state.extras) renderExtras();
+  }
+
+  function dv(k, v) { return '<div><div class="k">' + esc(k) + '</div><div class="v">' + esc(v || '—') + '</div></div>'; }
+
+  function editDetails(d) {
+    function f(key, label, type) {
+      return '<div><div class="k">' + esc(label) + '</div><input type="' + (type || 'text') + '" data-k="' + key + '" value="' + esc(d[key]) + '"></div>';
+    }
+    return '<div class="details">' +
+      f('address', 'Address') + f('owner', 'Owner') + f('ownerContact', 'Owner contact') +
+      f('goLive', 'Go-Live (Day 0) — moves every due date', 'date') + f('transition', 'Transition') + f('type', 'Type') +
+      f('lead', 'HRG lead') + f('units', 'Units', 'number') + '<div></div>' +
+      '<div class="wide"><div class="k">Key notes</div><textarea rows="3" data-k="notes">' + esc(d.notes) + '</textarea></div>' +
+      '<div class="wide"><button class="btn primary" id="save-details">Save</button> <button class="btn" id="cancel-details">Cancel</button></div>' +
+      '</div>';
+  }
+
+  function saveDetails() {
+    var changes = {};
+    $app.querySelectorAll('.details [data-k]').forEach(function (el) {
+      var k = el.getAttribute('data-k');
+      if (String(state.property.details[k] || '') !== el.value) changes[k] = el.value;
+    });
+    if (!Object.keys(changes).length) { renderProperty(false); return; }
+    var btn = document.getElementById('save-details'); btn.disabled = true; btn.textContent = 'Saving…';
+    api('updateDetails', state.property.sheetId, changes).then(function (p) {
+      state.property = p; state.boot = null;
+      return ensureBoot();
+    }).then(function () { toast('Details saved'); renderProperty(false); })
+      .catch(function (e) { btn.disabled = false; btn.textContent = 'Save'; fail(e); });
+  }
+
+  function visible(t) {
+    var f = state.filters, td = today();
+    if (f.who !== '*' && t.who !== f.who) return false;
+    if (f.q) {
+      var q = f.q.toLowerCase();
+      if ((t.task + ' ' + t.notes + ' ' + t.who).toLowerCase().indexOf(q) < 0) return false;
+    }
+    if (f.show === 'open') return !t.done && t.status !== 'N/A';
+    if (f.show === 'overdue') return !t.done && t.status !== 'N/A' && t.due && t.due < td;
+    if (f.show === 'waiting') return !t.done && (t.status === 'Blocked' || t.status === 'Waiting on Owner');
+    return true;
+  }
+
+  function renderPhases() {
+    var p = state.property;
+    var names = p.phases.slice();
+    p.tasks.forEach(function (t) { if (names.indexOf(t.phase) < 0) names.push(t.phase); });
+    var html = names.map(function (ph) {
+      var all = p.tasks.filter(function (t) { return t.phase === ph; });
+      var shown = all.filter(visible);
+      if (!shown.length && (state.filters.q || state.filters.show !== 'all' || state.filters.who !== '*')) return '';
+      var closed = state.closed[p.sheetId + ph];
+      return '<section class="phase' + (closed ? ' closed' : '') + '" data-phase="' + esc(ph) + '">' +
+        '<div class="phase-head"><span class="chev">▾</span><span class="t">' + esc(ph) + '</span><span class="count small"></span></div>' +
+        '<div class="phase-body">' + (shown.length ? shown.map(function (t) { return taskRow(t, {}); }).join('') : '<div class="empty">No tasks in this phase.</div>') + '</div></section>';
+    }).join('');
+    var box = document.getElementById('phases');
+    box.innerHTML = html || '<div class="card empty">No tasks match. Try “All”.</div>';
+    box.querySelectorAll('.phase-head').forEach(function (h) {
+      h.addEventListener('click', function () {
+        var sec = h.parentNode, key = p.sheetId + sec.getAttribute('data-phase');
+        state.closed[key] = !state.closed[key];
+        sec.classList.toggle('closed', state.closed[key]);
+      });
+    });
+    updatePhaseCounts();
+  }
+
+  function updatePhaseCounts() {
+    var p = state.property;
+    document.querySelectorAll('.phase').forEach(function (sec) {
+      var ph = sec.getAttribute('data-phase');
+      var all = p.tasks.filter(function (t) { return t.phase === ph && t.status !== 'N/A'; });
+      var done = all.filter(function (t) { return t.done; }).length;
+      var over = all.filter(function (t) { return !t.done && t.due && t.due < today(); }).length;
+      sec.querySelector('.count').innerHTML = done + ' of ' + all.length + ' done' + (over ? ' · <span class="pill red">' + over + ' overdue</span>' : '');
+    });
+  }
+
+  /* ------------------------------------------------ optional add-on sections */
+  function loadExtras(sheetId) {
+    state.extras = null;
+    api('getPropertyExtras', Number(sheetId)).then(function (x) {
+      if (state.view !== 'property' || String(state.property.sheetId) !== String(sheetId)) return;
+      state.extras = x; renderExtras();
+    }).catch(function () { /* add-ons are optional */ });
+  }
+
+  function renderExtras() {
+    var box = document.getElementById('addons');
+    if (!box || !state.extras) return;
+    box.innerHTML = '';
+    if (state.extras.entrataGoLive && typeof window.renderEntrataGoLive === 'function') {
+      var wrap = document.createElement('section');
+      var key = 'egl' + state.property.sheetId;
+      if (!(key in state.closed)) state.closed[key] = true; // starts folded so the checklist stays in view
+      wrap.className = 'phase addon' + (state.closed[key] ? ' closed' : '');
+      wrap.innerHTML = '<div class="phase-head"><span class="chev">▾</span><span class="t">Entrata go-live</span><span class="count small">Items Entrata needs before go-live</span></div><div class="phase-body addon-body"></div>';
+      wrap.querySelector('.phase-head').addEventListener('click', function () {
+        state.closed[key] = !state.closed[key];
+        wrap.classList.toggle('closed', state.closed[key]);
+      });
+      box.appendChild(wrap);
+      var sec = wrap.querySelector('.addon-body');
+      if (state.extras.entrataGoLive.error) { sec.innerHTML = '<div class="empty">' + esc(state.extras.entrataGoLive.error) + '</div>'; return; }
+      try {
+        window.renderEntrataGoLive(sec, state.extras.entrataGoLive, { property: state.property, api: api, toast: toast, esc: esc });
+      } catch (e) { sec.innerHTML = '<div class="card empty">Entrata go-live section failed to load.</div>'; }
+    }
+  }
+
+  /* ---------------------------------------------------------- add property */
+  function renderNew() {
+    $app.innerHTML = '<div class="loading">Loading…</div>';
+    ensureBoot().then(function (d) {
+      if (state.view !== 'new') return;
+      var srcs = d.properties.map(function (p) {
+        return '<option value="' + p.sheetId + '">' + esc(p.name) + ' — ' + esc(p.details.type || 'type not set') + '</option>';
+      }).join('');
+      $app.innerHTML =
+        '<h1>Add a property</h1><p class="sub">Creates a new checklist tab in the Sheet by copying the task list from a property of the same kind. Checkmarks, people, statuses and notes start blank.</p>' +
+        '<div class="card"><form class="form" id="newf" autocomplete="off">' +
+          fld('name', 'Property name', 'text', 'Also the tab name in the Sheet.', true) +
+          '<div><label for="sourceSheetId">Copy the task list from</label><select id="sourceSheetId" name="sourceSheetId" required>' + srcs + '</select><div class="hint">Pick an REO property for REO/foreclosure takeovers, a Standard Entrata one otherwise.</div></div>' +
+          fld('goLive', 'Go-Live (Day 0)', 'date', 'The date we accepted the property by email. Due dates count from this.') +
+          '<div><label for="transition">Transition</label><select id="transition" name="transition"><option>Onboarding</option><option>Onboarding (prospect)</option><option>Offboarding</option></select></div>' +
+          fld('address', 'Address') + fld('owner', 'Owner') + fld('ownerContact', 'Owner contact') + fld('lead', 'HRG lead') +
+          fld('type', 'Type', 'text', 'For example: REO / foreclosure takeover, or Standard Entrata (BTR lease-up).') + fld('units', 'Units', 'number') +
+          '<div class="wide"><label for="notes">Key notes</label><textarea id="notes" name="notes" rows="3"></textarea></div>' +
+          '<div class="wide"><button class="btn primary" type="submit">Create property</button></div>' +
+        '</form></div>';
+      document.getElementById('newf').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var form = {};
+        new FormData(e.target).forEach(function (v, k) { form[k] = v; });
+        var btn = e.target.querySelector('button[type=submit]');
+        btn.disabled = true; btn.textContent = 'Creating… (about 10 seconds)';
+        api('addProperty', form).then(function (id) {
+          state.boot = null; toast('Property added'); go('property', id);
+        }).catch(function (err) { btn.disabled = false; btn.textContent = 'Create property'; fail(err); });
+      });
+    }).catch(fail);
+  }
+  function fld(name, label, type, hint, req) {
+    return '<div><label for="' + name + '">' + esc(label) + '</label><input id="' + name + '" name="' + name + '" type="' + (type || 'text') + '"' + (req ? ' required' : '') + '>' +
+      (hint ? '<div class="hint">' + esc(hint) + '</div>' : '') + '</div>';
+  }
+
+  /* ------------------------------------------------------------------ start */
+  if (google.script.history) {
+    google.script.history.setChangeHandler(function (e) {
+      var s = e.state || {};
+      if (s.view) go(s.view, s.view === 'my' ? s.arg : (s.arg || undefined), true);
+    });
+  }
+  go('dashboard');
+})();
+</script>

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <?!= include('Styles'); ?>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand" data-nav="dashboard"><?!= include('Logo'); ?><span class="app-name">Property Transitions</span></div>
+      <nav class="tabs">
+        <button data-nav="dashboard" class="tab">Dashboard</button>
+        <button data-nav="my" class="tab">My Tasks</button>
+        <button data-nav="new" class="tab">+ Add property</button>
+      </nav>
+      <a id="sheet-link" class="sheet-link" target="_blank" rel="noopener">Open the Sheet</a>
+    </header>
+    <main id="app"><div class="loading">Loading…</div></main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <!-- Optional add-ons: missing files are skipped. -->
+    <?!= includeOptional('EntrataGoLive'); ?>
+    <?!= include('App.js'); ?>
+  </body>
+</html>
