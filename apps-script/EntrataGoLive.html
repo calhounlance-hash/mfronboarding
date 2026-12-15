@@ -1,20 +1,20 @@
 <style>
-  .egl { font-size: 14px; }
+  .egl { font-size: 14px; color: var(--ink); }
   .egl-summary { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; flex-wrap: wrap; }
-  .egl-bar { flex: 1 1 160px; max-width: 260px; height: 8px; background: #e6e8eb; border-radius: 4px; overflow: hidden; }
-  .egl-bar > span { display: block; height: 100%; background: #2e7d32; }
-  .egl-meta { color: #5f6368; font-size: 12px; }
-  .egl-flag { background: #fdecea; color: #8a1c13; border-radius: 6px; padding: 8px 10px; margin: 6px 0; }
-  .egl-group { margin: 14px 0 4px; font-weight: 600; color: #1f3864; }
-  .egl-item { display: grid; grid-template-columns: 24px 1fr auto; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid #f0f0f0; align-items: start; }
-  .egl-item input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; }
-  .egl-label.done { color: #5f6368; text-decoration: line-through; }
-  .egl-who { font-size: 12px; color: #5f6368; white-space: nowrap; }
-  .egl-help, .egl-blocked { grid-column: 2 / 4; font-size: 12px; color: #5f6368; }
-  .egl-blocked { color: #b26a00; }
-  .egl-badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin-left: 6px; background: #e8f0fe; color: #1a56c4; }
-  .egl-badge.no { background: #f1f3f4; color: #5f6368; }
-  .egl-notes { grid-column: 2 / 4; width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid #dadce0; border-radius: 4px; }
+  .egl-bar { flex: 1 1 160px; max-width: 260px; height: 8px; background: var(--brand-soft); border-radius: 4px; overflow: hidden; }
+  .egl-bar > span { display: block; height: 100%; background: var(--blue); }
+  .egl-meta { color: var(--muted); font-size: 12px; }
+  .egl-flag { background: var(--red-soft); color: var(--red); border-radius: var(--radius); padding: 8px 10px; margin: 6px 0; }
+  .egl-group { margin: 14px 0 4px; font-weight: 600; color: var(--ink); }
+  .egl-item { display: grid; grid-template-columns: 24px 1fr auto; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .egl-item input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--blue); }
+  .egl-label.done { color: var(--muted); text-decoration: line-through; }
+  .egl-who { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .egl-help, .egl-blocked { grid-column: 2 / 4; font-size: 12px; color: var(--muted); }
+  .egl-blocked { color: var(--amber); }
+  .egl-badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin-left: 6px; background: var(--brand-soft); color: var(--blue); }
+  .egl-badge.no { background: var(--bg); color: var(--muted); }
+  .egl-notes { grid-column: 2 / 4; width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--radius); }
 </style>
 <script>
   // Renders the Entrata go-live section. Called by the tracker with (container, data, ctx)
