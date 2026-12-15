@@ -1,0 +1,71 @@
+<style>
+  .egl { font-size: 14px; }
+  .egl-summary { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; flex-wrap: wrap; }
+  .egl-bar { flex: 1 1 160px; max-width: 260px; height: 8px; background: #e6e8eb; border-radius: 4px; overflow: hidden; }
+  .egl-bar > span { display: block; height: 100%; background: #2e7d32; }
+  .egl-meta { color: #5f6368; font-size: 12px; }
+  .egl-flag { background: #fdecea; color: #8a1c13; border-radius: 6px; padding: 8px 10px; margin: 6px 0; }
+  .egl-group { margin: 14px 0 4px; font-weight: 600; color: #1f3864; }
+  .egl-item { display: grid; grid-template-columns: 24px 1fr auto; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid #f0f0f0; align-items: start; }
+  .egl-item input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; }
+  .egl-label.done { color: #5f6368; text-decoration: line-through; }
+  .egl-who { font-size: 12px; color: #5f6368; white-space: nowrap; }
+  .egl-help, .egl-blocked { grid-column: 2 / 4; font-size: 12px; color: #5f6368; }
+  .egl-blocked { color: #b26a00; }
+  .egl-badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin-left: 6px; background: #e8f0fe; color: #1a56c4; }
+  .egl-badge.no { background: #f1f3f4; color: #5f6368; }
+  .egl-notes { grid-column: 2 / 4; width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid #dadce0; border-radius: 4px; }
+</style>
+<script>
+  // Renders the Entrata go-live section. Called by the tracker with (container, data, ctx)
+  // where data = getEntrataGoLive(sheetId) and ctx = {property, api, toast}.
+  window.renderEntrataGoLive = function (el, data, ctx) {
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+      });
+    }
+    function draw(d) {
+      var pct = d.total ? Math.round(100 * d.done / d.total) : 0;
+      var h = '<div class="egl"><div class="egl-summary"><strong>' + d.done + ' of ' + d.total + ' done</strong>' +
+        '<div class="egl-bar"><span style="width:' + pct + '%"></span></div>';
+      if (d.snapshot) {
+        h += '<span class="egl-meta">Entrata check ' + esc(String(d.snapshot.generatedAt).slice(0, 10)) +
+          ': ' + esc(d.snapshot.unitCount) + ' units, ' + esc(d.snapshot.floorPlanCount) + ' floor plans, ' +
+          esc(d.snapshot.currentLeaseCount) + ' current leases</span>';
+      } else {
+        h += '<span class="egl-meta">No Entrata check loaded for this property yet</span>';
+      }
+      h += '</div>';
+      d.flags.forEach(function (f) { h += '<div class="egl-flag">' + esc(f) + '</div>'; });
+      var group = null;
+      d.items.forEach(function (it) {
+        if (it.group !== group) { group = it.group; h += '<div class="egl-group">' + esc(group) + '</div>'; }
+        var badge = it.auto === true ? '<span class="egl-badge">Entrata confirms</span>'
+          : it.auto === false ? '<span class="egl-badge no">Not in Entrata yet</span>' : '';
+        h += '<div class="egl-item" data-key="' + esc(it.key) + '">' +
+          '<input type="checkbox"' + (it.done ? ' checked' : '') + (it.auto === true ? ' disabled title="Confirmed by Entrata"' : '') + '>' +
+          '<div class="egl-label' + (it.done ? ' done' : '') + '">' + esc(it.label) + badge + '</div>' +
+          '<div class="egl-who">' + esc(it.who) + '</div>';
+        if (it.blockedBy.length) h += '<div class="egl-blocked">Waiting on: ' + esc(it.blockedBy.join('; ')) + '</div>';
+        if (it.help) h += '<div class="egl-help">' + esc(it.help) + '</div>';
+        h += '<input class="egl-notes" placeholder="Notes" value="' + esc(it.notes) + '"></div>';
+      });
+      h += '</div>';
+      el.innerHTML = h;
+      Array.prototype.forEach.call(el.querySelectorAll('.egl-item'), function (row) {
+        var key = row.getAttribute('data-key');
+        var box = row.querySelector('input[type=checkbox]');
+        var notes = row.querySelector('.egl-notes');
+        function save() {
+          ctx.api('setEntrataGoLiveItem', ctx.property.sheetId, key, box.checked, notes.value)
+            .then(function (fresh) { draw(fresh); ctx.toast('Saved'); })
+            .catch(function (e) { ctx.toast('Could not save: ' + (e && e.message ? e.message : e)); });
+        }
+        box.addEventListener('change', save);
+        notes.addEventListener('change', save);
+      });
+    }
+    draw(data);
+  };
+</script>
