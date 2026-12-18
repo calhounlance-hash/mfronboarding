@@ -49,4 +49,8 @@ ok('addProperty copies tasks and clears progress', () => {
 ok('new tab placed after last property', () => { const names = ctx.__SS__.getSheets().map(s => s.getName()); assert.strictEqual(names.indexOf('Test Gardens'), names.indexOf('Viking Cove') + 1); });
 ok('addProperty rejects duplicate and bad names', () => { assert.throws(() => ctx.addProperty({ name: 'Viking Cove', sourceSheetId: beth.sheetId }), /already exists/); assert.throws(() => ctx.addProperty({ name: 'A/B', sourceSheetId: beth.sheetId })); });
 ok('extras hook returns entrata data when add-on present', () => { const x = call('getPropertyExtras', beth.sheetId); if (typeof ctx.getEntrataGoLive === 'function') assert.ok(x.entrataGoLive && (x.entrataGoLive.items || x.entrataGoLive.error)); });
+const d2 = call('getDashboard');
+ok('dashboard cache refreshed after writes', () => { assert.strictEqual(d2.properties.length, 4); assert.strictEqual(d2.properties[0].details.goLive, '2027-01-11'); });
+const d3 = call('getDashboard');
+ok('dashboard served from cache matches', () => assert.deepStrictEqual(d3, d2));
 console.log(n + ' checks passed');

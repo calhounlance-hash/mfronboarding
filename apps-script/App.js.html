@@ -86,7 +86,7 @@
 
   /* ------------------------------------------------------------- dashboard */
   function loadDashboard() {
-    $app.innerHTML = '<div class="loading">Loading properties…</div>';
+    $app.innerHTML = '<div class="loading">Loading properties… the first load of the day can take 10 to 20 seconds.</div>';
     return api('getDashboard').then(function (d) {
       state.boot = d;
       document.getElementById('sheet-link').href = d.spreadsheetUrl;

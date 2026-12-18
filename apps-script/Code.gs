@@ -92,9 +92,40 @@ function sheetById_(sheetId) {
 }
 
 /** Reads one property tab into plain objects the page can use. */
-function readProperty_(sheet) {
-  var last = Math.max(sheet.getLastRow(), CONFIG.HEADER_ROW);
-  var values = sheet.getRange(1, 1, last, CONFIG.NUM_COLS).getValues();
+/**
+ * Reads every visible property tab with one getValues call per tab (each
+ * call to the Sheet costs time, so tabs are not checked separately first).
+ */
+function readAllProperties_() {
+  var out = [];
+  ss_().getSheets().forEach(function (sheet) {
+    if (sheet.isSheetHidden()) return;
+    var last = sheet.getLastRow();
+    if (last < CONFIG.HEADER_ROW) return;
+    var values = sheet.getRange(1, 1, last, CONFIG.NUM_COLS).getValues();
+    var h = values[CONFIG.HEADER_ROW - 1];
+    if (h[0] !== 'Done' || h[1] !== 'Task') return;
+    out.push(readProperty_(sheet, values));
+  });
+  return out;
+}
+
+/** Cache for the Dashboard, dropped whenever the app saves a change. */
+function cacheKey_(name) {
+  var rev = PropertiesService.getScriptProperties().getProperty('DATA_REV') || '0';
+  return name + ':' + rev + ':' + today_();
+}
+
+function bumpRev_() {
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('DATA_REV', String(Number(props.getProperty('DATA_REV') || '0') + 1));
+}
+
+function readProperty_(sheet, values) {
+  if (!values) {
+    var last = Math.max(sheet.getLastRow(), CONFIG.HEADER_ROW);
+    values = sheet.getRange(1, 1, last, CONFIG.NUM_COLS).getValues();
+  }
   var details = {};
   Object.keys(CONFIG.DETAILS).forEach(function (key) {
     var a1 = CONFIG.DETAILS[key].cell;
@@ -178,10 +209,17 @@ function whoAmI_() {
 
 /** Everything the Dashboard needs, plus settings for the page. */
 function getDashboard() {
+  var cache = CacheService.getScriptCache();
+  var key = cacheKey_('dash');
+  var hit = cache.get(key);
+  if (hit) {
+    var cached = JSON.parse(hit);
+    cached.me = whoAmI_();
+    return cached;
+  }
   var today = today_();
   var team = {};
-  var properties = propertySheets_().map(function (sheet) {
-    var p = readProperty_(sheet);
+  var properties = readAllProperties_().map(function (p) {
     var s = summarize_(p, today);
     Object.keys(s.byWho).forEach(function (who) {
       team[who] = team[who] || { open: 0, overdue: 0 };
@@ -191,9 +229,9 @@ function getDashboard() {
     delete s.byWho;
     return { sheetId: p.sheetId, name: p.name, tab: p.tab, details: p.details, summary: s };
   });
-  return {
+  var result = {
     today: today,
-    me: whoAmI_(),
+    me: null,
     team: CONFIG.TEAM,
     statuses: CONFIG.STATUSES,
     spreadsheetUrl: ss_().getUrl(),
@@ -203,6 +241,9 @@ function getDashboard() {
       return { who: who, open: w.open, overdue: w.overdue };
     })
   };
+  try { cache.put(key, JSON.stringify(result), 120); } catch (e) { /* too large to cache: fine */ }
+  result.me = whoAmI_();
+  return result;
 }
 
 function getProperty(sheetId) {
@@ -228,8 +269,7 @@ function getPropertyExtras(sheetId) {
 /** Open tasks for one person ('' = not assigned) across every property. */
 function getMyTasks(who) {
   var out = [];
-  propertySheets_().forEach(function (sheet) {
-    var p = readProperty_(sheet);
+  readAllProperties_().forEach(function (p) {
     p.tasks.forEach(function (t) {
       if (t.done || t.status === 'N/A' || t.who !== (who || '')) return;
       t.sheetId = p.sheetId;
@@ -272,6 +312,7 @@ function updateTask(sheetId, row, expectedTask, changes) {
     }
     if ('notes' in changes) sheet.getRange(row, COL.NOTES).setValue(String(changes.notes || '').slice(0, 5000));
     SpreadsheetApp.flush();
+    bumpRev_();
     var p = readProperty_(sheet);
     return p.tasks.filter(function (t) { return t.row === row; })[0];
   } finally {
@@ -290,6 +331,7 @@ function updateDetails(sheetId, changes) {
       sheet.getRange('A1').setValue(String(changes.name));
     }
     SpreadsheetApp.flush();
+    bumpRev_();
     return getProperty(sheetId);
   } finally {
     lock.releaseLock();
@@ -357,6 +399,7 @@ function addProperty(form) {
     Object.keys(CONFIG.DETAILS).forEach(function (k) { details[k] = form[k] || ''; });
     writeDetails_(sheet, details);
     SpreadsheetApp.flush();
+    bumpRev_();
     return sheet.getSheetId();
   } finally {
     lock.releaseLock();

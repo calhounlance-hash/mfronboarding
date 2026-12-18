@@ -81,7 +81,9 @@
   };
   root.Session = { getActiveUser: function () { return { getEmail: function () { return 'tester@example.com'; } }; }, getScriptTimeZone: function () { return 'America/New_York'; } };
   root.LockService = { getDocumentLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } };
-  root.PropertiesService = { getScriptProperties: function () { return { getProperty: function () { return null; }, setProperty: function () {} }; } };
+  var props = {}, cache = {};
+  root.PropertiesService = { getScriptProperties: function () { return { getProperty: function (k) { return k in props ? props[k] : null; }, setProperty: function (k, v) { props[k] = String(v); } }; } };
+  root.CacheService = { getScriptCache: function () { return { get: function (k) { return k in cache ? cache[k] : null; }, put: function (k, v) { cache[k] = v; } }; } };
   // Freeze "today" so overdue math is stable: Code.gs calls new Date() for today.
   var RealDate = root.Date;
   root.__NOW__ = null;
