@@ -14,7 +14,7 @@ Adds an "Entrata go-live" section to each property page of the tracker web app.
 
 ## Files
 - `apps-script/EntrataGoLive.gs`: `getEntrataGoLive(sheetId)` and `setEntrataGoLiveItem(sheetId, key, done, notes)`.
-- `apps-script/EntrataGoLive.html`: `window.renderEntrataGoLive(el, data, ctx)`; the tracker includes it
+- `apps-script/EntrataGoLiveView.html`: `window.renderEntrataGoLive(el, data, ctx)`; the tracker includes it
   and calls it on the Property page. `ctx` = `{property: {sheetId}, api(fn, ...args) -> Promise, toast(msg)}`.
 - `tools/entrata/golive_snapshot.py` + `api.py`: read-only snapshot of the Entrata checks.
 
